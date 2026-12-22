@@ -34,7 +34,7 @@ class GoogleDriveCloudMigrationTests(TestCase):
     @patch("repositories.cloud_migrate.discover_google_drive_migration")
     def test_absent_empty_folder_stays_quiet_but_new_contributions_warn(self, discover):
         for status, should_warn in (
-            ("empty_source_without_destination", False),
+            ("empty_source", False),
             ("missing_destination_location", True),
         ):
             with self.subTest(status=status):

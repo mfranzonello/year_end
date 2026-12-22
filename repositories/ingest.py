@@ -230,12 +230,17 @@ def discover_google_drive_migration(
             source_files_by_id.values(),
             key=lambda item: (item["name"].casefold(), item["id"]),
         )
+        if not source_files:
+            rows.append({**base, "source_file_id": None,
+                         "destination_folder_id": destination_folder_id,
+                         "file_name": None, "file_size": None,
+                         "status": "empty_source"})
+            continue
         if not isinstance(destination_folder_id, str) or not destination_folder_id:
-            status = "missing_destination_location" if source_files else "empty_source_without_destination"
             rows.append({**base, "source_file_id": None,
                          "destination_folder_id": None,
                          "file_name": None, "file_size": None,
-                         "status": status})
+                         "status": "missing_destination_location"})
             continue
         try:
             destination_files = list_onedrive_descendant_files(destination_folder_id)

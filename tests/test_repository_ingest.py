@@ -202,7 +202,15 @@ class UnavailableFolderDiscoveryTests(TestCase):
 
         result = discover_google_drive_migration(Mock(), "smartphone", 2026)
 
-        self.assertEqual(result["status"].tolist(), ["empty_source_without_destination", "candidate"])
+        self.assertEqual(result["status"].tolist(), ["empty_source", "candidate"])
+        self.onedrive.assert_called_once_with("onedrive-healthy")
+
+    def test_empty_source_does_not_probe_a_stale_destination_id(self):
+        self.google.side_effect = [[], self.google.return_value]
+
+        result = discover_google_drive_migration(Mock(), "smartphone", 2026)
+
+        self.assertEqual(result["status"].tolist(), ["empty_source", "candidate"])
         self.onedrive.assert_called_once_with("onedrive-healthy")
 
     def test_new_video_without_destination_is_reported_and_other_folders_continue(self):
