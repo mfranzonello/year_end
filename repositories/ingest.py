@@ -210,13 +210,6 @@ def discover_google_drive_migration(
                          "file_name": None, "file_size": None,
                          "status": "missing_source_location"})
             continue
-        if not isinstance(destination_folder_id, str) or not destination_folder_id:
-            rows.append({**base, "source_file_id": None,
-                         "destination_folder_id": None,
-                         "file_name": None, "file_size": None,
-                         "status": "missing_destination_location"})
-            continue
-
         try:
             source_items = list_google_drive_descendant_files(source_folder_id)
         except GoogleDriveRequestError as error:
@@ -226,6 +219,23 @@ def discover_google_drive_migration(
                          "destination_folder_id": destination_folder_id,
                          "file_name": None, "file_size": None,
                          "status": "unavailable_source_location"})
+            continue
+
+        source_files_by_id = {
+            item["id"]: item
+            for item in _video_items(source_items)
+            if isinstance(item.get("id"), str) and item["id"]
+        }
+        source_files = sorted(
+            source_files_by_id.values(),
+            key=lambda item: (item["name"].casefold(), item["id"]),
+        )
+        if not isinstance(destination_folder_id, str) or not destination_folder_id:
+            status = "missing_destination_location" if source_files else "empty_source_without_destination"
+            rows.append({**base, "source_file_id": None,
+                         "destination_folder_id": None,
+                         "file_name": None, "file_size": None,
+                         "status": status})
             continue
         try:
             destination_files = list_onedrive_descendant_files(destination_folder_id)
@@ -238,15 +248,6 @@ def discover_google_drive_migration(
                          "status": "unavailable_destination_location"})
             continue
 
-        source_files_by_id = {
-            item["id"]: item
-            for item in _video_items(source_items)
-            if isinstance(item.get("id"), str) and item["id"]
-        }
-        source_files = sorted(
-            source_files_by_id.values(),
-            key=lambda item: (item["name"].casefold(), item["id"]),
-        )
         destination_by_name: dict[str, list[dict]] = {}
         for item in destination_files:
             name = item.get("name")

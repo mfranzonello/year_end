@@ -196,6 +196,23 @@ class UnavailableFolderDiscoveryTests(TestCase):
         self.assertEqual(result.iloc[1]["destination_folder_id"], "onedrive-healthy")
         self.assertEqual(result.attrs["mapped_folder_count"], 2)
 
+    def test_absent_empty_destination_is_not_provisioned(self):
+        self.fetch_locations.return_value.loc[0, "destination_item_id"] = None
+        self.google.side_effect = [[], self.google.return_value]
+
+        result = discover_google_drive_migration(Mock(), "smartphone", 2026)
+
+        self.assertEqual(result["status"].tolist(), ["empty_source_without_destination", "candidate"])
+        self.onedrive.assert_called_once_with("onedrive-healthy")
+
+    def test_new_video_without_destination_is_reported_and_other_folders_continue(self):
+        self.fetch_locations.return_value.loc[0, "destination_item_id"] = None
+
+        result = discover_google_drive_migration(Mock(), "smartphone", 2026)
+
+        self.assertEqual(result["status"].tolist(), ["missing_destination_location", "candidate"])
+        self.onedrive.assert_called_once_with("onedrive-healthy")
+
     def test_missing_source_does_not_stop_other_folders(self):
         self.google.side_effect = [
             self.provider_error(GoogleDriveRequestError, 404), self.google.return_value,

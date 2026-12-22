@@ -31,6 +31,23 @@ def candidate_plan() -> DataFrame:
 
 
 class GoogleDriveCloudMigrationTests(TestCase):
+    @patch("repositories.cloud_migrate.discover_google_drive_migration")
+    def test_absent_empty_folder_stays_quiet_but_new_contributions_warn(self, discover):
+        for status, should_warn in (
+            ("empty_source_without_destination", False),
+            ("missing_destination_location", True),
+        ):
+            with self.subTest(status=status):
+                plan = candidate_plan()
+                plan.loc[0, "status"] = status
+                discover.return_value = plan
+                ui = Mock()
+
+                migrate_google_drive_cloud(Mock(), "smartphone", 2026, ui, dry_run=True)
+
+                warned = any("Migration warning:" in call.args[0] for call in ui.add_update.call_args_list)
+                self.assertEqual(warned, should_warn)
+
     @patch("repositories.cloud_migrate.update_file_locations")
     @patch("repositories.cloud_migrate.transfer_google_file_to_onedrive")
     @patch("repositories.cloud_migrate.discover_google_drive_migration")

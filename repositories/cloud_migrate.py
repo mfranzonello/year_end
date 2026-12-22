@@ -202,7 +202,10 @@ def migrate_google_drive_cloud(
     counts = results["status"].value_counts().to_dict() if not results.empty else {}
     unavailable = sum(
         counts.get(status, 0)
-        for status in ("unavailable_source_location", "unavailable_destination_location")
+        for status in (
+            "unavailable_source_location", "unavailable_destination_location",
+            "missing_destination_location",
+        )
     )
     if unavailable:
         ui.add_update(

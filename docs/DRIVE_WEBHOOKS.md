@@ -70,6 +70,10 @@ runs apply changes. The Google migration workflow itself has no cron schedule.
 
 ## Failure behavior
 
+- A deliberately absent destination is never recreated by migration. An empty
+  Google source without a destination is a quiet skip. If videos later appear in
+  that Google source, migration warns that a destination must be provisioned or
+  mapped, while continuing other folders.
 - OneDrive GET requests retry transient gateway/server errors and throttling up
   to three attempts, honoring a bounded `Retry-After` delay. Persistent failures
   still stop the run; provider writes are not retried by this read policy.
