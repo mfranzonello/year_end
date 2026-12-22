@@ -200,6 +200,16 @@ def migrate_google_drive_cloud(
             update_file_locations(engine, DataFrame(location_rows))
 
     counts = results["status"].value_counts().to_dict() if not results.empty else {}
+    unavailable = sum(
+        counts.get(status, 0)
+        for status in ("unavailable_source_location", "unavailable_destination_location")
+    )
+    if unavailable:
+        ui.add_update(
+            f"Migration warning: skipped {unavailable} unavailable folder locations "
+            f"for {media_type} {project_year}; repair their provider mappings. "
+            "Other mapped folders were processed."
+        )
     action_summary = (
         ", ".join(
             f"{count} {status.replace('_', ' ')}"

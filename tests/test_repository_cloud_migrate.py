@@ -32,6 +32,29 @@ def candidate_plan() -> DataFrame:
 
 class GoogleDriveCloudMigrationTests(TestCase):
     @patch("repositories.cloud_migrate.update_file_locations")
+    @patch("repositories.cloud_migrate.transfer_google_file_to_onedrive")
+    @patch("repositories.cloud_migrate.discover_google_drive_migration")
+    def test_apply_warns_for_unavailable_folder_and_copies_healthy_candidate(
+        self, discover, transfer, update_locations
+    ):
+        plan = candidate_plan()
+        plan.loc[1] = {
+            "folder_id": "unavailable-folder", "folder_name": "Unavailable",
+            "project_year": 2026, "media_type": "smartphone",
+            "status": "unavailable_destination_location",
+        }
+        discover.return_value = plan
+        transfer.return_value = {"id": "copied-file", "createdDateTime": "2026-01-02T00:00:00Z"}
+        ui = Mock()
+
+        result = migrate_google_drive_cloud(Mock(), "smartphone", 2026, ui, dry_run=False)
+
+        self.assertEqual(result["status"].tolist(), ["copied", "unavailable_destination_location"])
+        transfer.assert_called_once_with("source-file", "clip.mp4", 5, "destination-folder")
+        self.assertEqual(len(update_locations.call_args.args[1]), 2)
+        self.assertTrue(any("Migration warning: skipped 1" in call.args[0] for call in ui.add_update.call_args_list))
+
+    @patch("repositories.cloud_migrate.update_file_locations")
     @patch("repositories.cloud_migrate.discover_google_drive_migration")
     def test_missing_database_identity_does_not_write_nan(self, discover, update_locations):
         """Unmatched plan rows must not send pandas missing values to UUID columns."""

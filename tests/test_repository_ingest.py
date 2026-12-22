@@ -2,6 +2,7 @@
 
 from unittest import TestCase
 from unittest.mock import Mock, patch
+from urllib.error import HTTPError
 
 from pandas import DataFrame
 
@@ -9,6 +10,8 @@ from repositories.ingest import (
     discover_google_drive_migration, ingest_google_drive_folder_shares,
     match_discovered_file_locations,
 )
+from integrations.google.google_drive.client import GoogleDriveRequestError
+from integrations.microsoft.onedrive.client import GraphRequestError
 
 
 class GoogleDriveFolderShareIngestionTests(TestCase):
@@ -152,6 +155,71 @@ class GoogleDriveMigrationDiscoveryTests(TestCase):
         result = discover_google_drive_migration(Mock(), "smartphone", 2026)
 
         self.assertEqual(result.iloc[0]["status"], "already_present")
+
+
+class UnavailableFolderDiscoveryTests(TestCase):
+    """A missing cloud folder must not stop discovery for healthy participants."""
+
+    def setUp(self):
+        self.fetch_locations = self.enterContext(patch("repositories.ingest.fetch_folder_transfer_locations"))
+        self.enterContext(patch("repositories.ingest.fetch_file_location_candidates", return_value=DataFrame()))
+        self.google = self.enterContext(patch("repositories.ingest.list_google_drive_descendant_files"))
+        self.onedrive = self.enterContext(patch("repositories.ingest.list_onedrive_descendant_files"))
+        self.fetch_locations.return_value = DataFrame([
+            {
+                "folder_id": folder, "folder_name": folder,
+                "project_year": 2026, "media_type": "smartphone",
+                "source_item_id": f"google-{folder}",
+                "destination_item_id": f"onedrive-{folder}",
+            }
+            for folder in ("unavailable", "healthy")
+        ])
+        self.google.return_value = [{
+            "id": "source-file", "name": "clip.mp4", "size": "10",
+            "createdTime": "2026-01-01T00:00:00Z",
+        }]
+        self.onedrive.return_value = []
+
+    def provider_error(self, error_type, status: int):
+        """Preserve the real client's HTTP exception cause without matching text."""
+        error = error_type("Provider request failed")
+        error.__cause__ = HTTPError("https://example.test/item", status, "failed", {}, None)
+        self.addCleanup(error.__cause__.close)
+        return error
+
+    def test_missing_destination_does_not_stop_other_folders(self):
+        self.onedrive.side_effect = [self.provider_error(GraphRequestError, 404), []]
+
+        result = discover_google_drive_migration(Mock(), "smartphone", 2026)
+
+        self.assertEqual(result["status"].tolist(), ["unavailable_destination_location", "candidate"])
+        self.assertEqual(result.iloc[1]["destination_folder_id"], "onedrive-healthy")
+        self.assertEqual(result.attrs["mapped_folder_count"], 2)
+
+    def test_missing_source_does_not_stop_other_folders(self):
+        self.google.side_effect = [
+            self.provider_error(GoogleDriveRequestError, 404), self.google.return_value,
+        ]
+
+        result = discover_google_drive_migration(Mock(), "smartphone", 2026)
+
+        self.assertEqual(result["status"].tolist(), ["unavailable_source_location", "candidate"])
+        self.onedrive.assert_called_once_with("onedrive-healthy")
+
+    def test_auth_and_server_errors_still_fail(self):
+        for provider, error_type in ((self.google, GoogleDriveRequestError), (self.onedrive, GraphRequestError)):
+            for status in (401, 403, 429, 500):
+                with self.subTest(provider=error_type.__name__, status=status):
+                    provider.side_effect = self.provider_error(error_type, status)
+                    with self.assertRaises(error_type):
+                        discover_google_drive_migration(Mock(), "smartphone", 2026)
+                    provider.side_effect = None
+
+    def test_error_message_alone_cannot_hide_a_failure(self):
+        self.onedrive.side_effect = GraphRequestError("Unexpected payload mentions HTTP 404")
+
+        with self.assertRaises(GraphRequestError):
+            discover_google_drive_migration(Mock(), "smartphone", 2026)
 
 
 class FileLocationMatchingTests(TestCase):

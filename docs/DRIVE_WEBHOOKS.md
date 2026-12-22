@@ -70,6 +70,11 @@ runs apply changes. The Google migration workflow itself has no cron schedule.
 
 ## Failure behavior
 
+- A source or destination folder returning HTTP 404 is reported as an unavailable
+  location. Migration continues for other mapped folders and emits a GitHub
+  Actions warning; repair the missing folder's provider mapping before retrying
+  its backlog. Authentication, authorization, throttling, and server errors still
+  fail the run. An incomplete folder scan is never treated as an empty inventory.
 - Provider requests with incorrect verification values return HTTP 400 and are
   not queued.
 - A valid notification is acknowledged only after Queue Storage accepts it.

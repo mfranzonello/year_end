@@ -2,6 +2,7 @@
 
 from datetime import datetime, timezone
 from pathlib import Path
+from urllib.error import HTTPError
 
 from pandas import DataFrame
 from sqlalchemy import Engine
@@ -21,6 +22,7 @@ from integrations.google.google_drive.client import (
     list_descendant_files as list_google_drive_descendant_files,
 )
 from integrations.microsoft.onedrive.client import (
+    GraphRequestError,
     list_descendant_files as list_onedrive_descendant_files,
 )
 
@@ -215,18 +217,36 @@ def discover_google_drive_migration(
                          "status": "missing_destination_location"})
             continue
 
+        try:
+            source_items = list_google_drive_descendant_files(source_folder_id)
+        except GoogleDriveRequestError as error:
+            if not isinstance(error.__cause__, HTTPError) or error.__cause__.code != 404:
+                raise
+            rows.append({**base, "source_file_id": None,
+                         "destination_folder_id": destination_folder_id,
+                         "file_name": None, "file_size": None,
+                         "status": "unavailable_source_location"})
+            continue
+        try:
+            destination_files = list_onedrive_descendant_files(destination_folder_id)
+        except GraphRequestError as error:
+            if not isinstance(error.__cause__, HTTPError) or error.__cause__.code != 404:
+                raise
+            rows.append({**base, "source_file_id": None,
+                         "destination_folder_id": destination_folder_id,
+                         "file_name": None, "file_size": None,
+                         "status": "unavailable_destination_location"})
+            continue
+
         source_files_by_id = {
             item["id"]: item
-            for item in _video_items(
-                list_google_drive_descendant_files(source_folder_id)
-            )
+            for item in _video_items(source_items)
             if isinstance(item.get("id"), str) and item["id"]
         }
         source_files = sorted(
             source_files_by_id.values(),
             key=lambda item: (item["name"].casefold(), item["id"]),
         )
-        destination_files = list_onedrive_descendant_files(destination_folder_id)
         destination_by_name: dict[str, list[dict]] = {}
         for item in destination_files:
             name = item.get("name")

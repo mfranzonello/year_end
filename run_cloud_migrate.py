@@ -1,6 +1,7 @@
 """Run Google Drive to OneDrive migration without mounted cloud drives."""
 
 import argparse
+import os
 from datetime import date
 
 from common.secret import secrets
@@ -14,6 +15,9 @@ class LineConsole:
 
     @staticmethod
     def add_update(message: str) -> None:
+        if os.environ.get("GITHUB_ACTIONS") == "true" and message.startswith("Migration warning:"):
+            print(f"::warning::{message}", flush=True)
+            return
         print(message, flush=True)
 
 
