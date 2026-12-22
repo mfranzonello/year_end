@@ -1,7 +1,7 @@
 """Small read-first client for the Microsoft Graph OneDrive endpoints."""
 
 from typing import Any
-from urllib.error import HTTPError
+from urllib.error import HTTPError, URLError
 from urllib.parse import quote, urljoin, urlparse
 from urllib.request import Request, urlopen
 import base64
@@ -40,14 +40,27 @@ def _get_url(url: str, *, access_token: str) -> dict[str, Any]:
         url,
         headers={"Authorization": f"Bearer {access_token}", "Accept": "application/json"},
     )
-    try:
-        with urlopen(request, timeout=30) as response:
-            return json.load(response)
-    except HTTPError as error:
-        body = error.read().decode("utf-8", errors="replace")
-        raise GraphRequestError(f"Microsoft Graph returned HTTP {error.code}: {body}") from error
-    except Exception as error:
-        raise GraphRequestError(f"Microsoft Graph request failed: {error}") from error
+    for attempt in range(3):
+        try:
+            with urlopen(request, timeout=30) as response:
+                return json.load(response)
+        except HTTPError as error:
+            if error.code in {429, 500, 502, 503, 504} and attempt < 2:
+                retry_after = error.headers.get("Retry-After") if error.headers else None
+                delay = min(int(retry_after), 60) if retry_after and retry_after.isdecimal() else 2 ** attempt
+                error.close()
+                time.sleep(delay)
+                continue
+            body = error.read().decode("utf-8", errors="replace")
+            raise GraphRequestError(f"Microsoft Graph returned HTTP {error.code}: {body}") from error
+        except (URLError, TimeoutError) as error:
+            if attempt < 2:
+                time.sleep(2 ** attempt)
+                continue
+            raise GraphRequestError(f"Microsoft Graph request failed: {error}") from error
+        except Exception as error:
+            raise GraphRequestError(f"Microsoft Graph request failed: {error}") from error
+    raise AssertionError("Microsoft Graph GET retry loop ended unexpectedly")
 
 
 def _post(path: str, payload: dict[str, Any], *, access_token: str) -> dict[str, Any]:

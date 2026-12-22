@@ -70,6 +70,9 @@ runs apply changes. The Google migration workflow itself has no cron schedule.
 
 ## Failure behavior
 
+- OneDrive GET requests retry transient gateway/server errors and throttling up
+  to three attempts, honoring a bounded `Retry-After` delay. Persistent failures
+  still stop the run; provider writes are not retried by this read policy.
 - A source or destination folder returning HTTP 404 is reported as an unavailable
   location. Migration continues for other mapped folders and emits a GitHub
   Actions warning; repair the missing folder's provider mapping before retrying

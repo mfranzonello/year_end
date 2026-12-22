@@ -7,7 +7,7 @@ import json
 from urllib.error import HTTPError
 
 from integrations.microsoft.onedrive.client import (
-    GraphMissingRedirectError, GraphRequestError, UPLOAD_FRAGMENT_GRANULARITY, _patch, create_upload_session,
+    GraphMissingRedirectError, GraphRequestError, UPLOAD_FRAGMENT_GRANULARITY, _get_url, _patch, create_upload_session,
     find_folder_id, get_or_create_share_link, get_share_link, list_child_folders,
     list_children, list_descendant_files, upload_chunk,
 )
@@ -42,6 +42,63 @@ def redirect_error(location: str) -> HTTPError:
         {"Location": location},
         BytesIO(),
     )
+
+
+class GetRetryTests(TestCase):
+    """Transient read failures retry without hiding permanent provider failures."""
+
+    @patch("integrations.microsoft.onedrive.client._graph_url", return_value="https://graph.microsoft.com/v1.0")
+    @patch("integrations.microsoft.onedrive.client.time.sleep")
+    @patch("integrations.microsoft.onedrive.client.urlopen")
+    def test_gateway_timeout_recovers(self, urlopen, sleep, _graph_url):
+        urlopen.side_effect = [
+            HTTPError("https://graph.microsoft.com/v1.0/item", 504, "timeout", {}, BytesIO()),
+            JsonResponse({"value": []}, 200),
+        ]
+        result = _get_url("https://graph.microsoft.com/v1.0/item", access_token="token")
+        self.assertEqual(result, {"value": []})
+        sleep.assert_called_once_with(1)
+        self.assertEqual(urlopen.call_count, 2)
+
+    @patch("integrations.microsoft.onedrive.client._graph_url", return_value="https://graph.microsoft.com/v1.0")
+    @patch("integrations.microsoft.onedrive.client.time.sleep")
+    @patch("integrations.microsoft.onedrive.client.urlopen")
+    def test_throttling_obeys_retry_after(self, urlopen, sleep, _graph_url):
+        urlopen.side_effect = [
+            HTTPError("https://graph.microsoft.com/v1.0/item", 429, "busy", {"Retry-After": "7"}, BytesIO()),
+            JsonResponse({"id": "item"}, 200),
+        ]
+        _get_url("https://graph.microsoft.com/v1.0/item", access_token="token")
+        sleep.assert_called_once_with(7)
+
+    @patch("integrations.microsoft.onedrive.client._graph_url", return_value="https://graph.microsoft.com/v1.0")
+    @patch("integrations.microsoft.onedrive.client.time.sleep")
+    @patch("integrations.microsoft.onedrive.client.urlopen")
+    def test_retry_exhaustion_preserves_http_cause(self, urlopen, sleep, _graph_url):
+        errors = [HTTPError("https://graph.microsoft.com/v1.0/item", 504, "timeout", {}, BytesIO()) for _ in range(3)]
+        for error in errors:
+            self.addCleanup(error.close)
+        urlopen.side_effect = errors
+        with self.assertRaises(GraphRequestError) as result:
+            _get_url("https://graph.microsoft.com/v1.0/item", access_token="token")
+        self.assertIs(result.exception.__cause__, errors[-1])
+        self.assertEqual(urlopen.call_count, 3)
+        self.assertEqual([call.args[0] for call in sleep.call_args_list], [1, 2])
+
+    @patch("integrations.microsoft.onedrive.client._graph_url", return_value="https://graph.microsoft.com/v1.0")
+    @patch("integrations.microsoft.onedrive.client.time.sleep")
+    @patch("integrations.microsoft.onedrive.client.urlopen")
+    def test_missing_and_forbidden_items_are_not_retried(self, urlopen, sleep, _graph_url):
+        for status in (401, 403, 404):
+            with self.subTest(status=status):
+                error = HTTPError("https://graph.microsoft.com/v1.0/item", status, "unavailable", {}, BytesIO())
+                self.addCleanup(error.close)
+                urlopen.side_effect = error
+                urlopen.reset_mock()
+                with self.assertRaises(GraphRequestError):
+                    _get_url("https://graph.microsoft.com/v1.0/item", access_token="token")
+                urlopen.assert_called_once()
+        sleep.assert_not_called()
 
 
 class PatchRedirectTests(TestCase):
